@@ -17,7 +17,7 @@
 #
 # CHANGES FROM ORIGINAL:
 #   - NIXL_PREFIX changed to /opt/nvidia/nvda_nixl (NVIDIA default)
-#   - AWS_OFI_NCCL_VERSION fixed to v1.17.2 (not v1.17.2-aws)
+#   - Versions aligned with NVIDIA Dynamo 1.7.1 (container/context.yaml): NIXL v1.5.2, UCX v1.22.0, EFA 1.51.0, GDRCopy 2.5.2
 #   - Added /opt/dynamo/wheelhouse/ export for downstream images
 #   - Added Rust toolchain export paths
 
@@ -26,7 +26,7 @@
 ##################################
 
 ARG BASE_IMAGE="nvcr.io/nvidia/cuda-dl-base"
-ARG BASE_IMAGE_TAG="25.10-cuda13.0-devel-ubuntu24.04"
+ARG BASE_IMAGE_TAG="26.02-cuda13.1-devel-ubuntu24.04"
 
 FROM ${BASE_IMAGE}:${BASE_IMAGE_TAG}
 
@@ -36,16 +36,16 @@ ARG DEFAULT_PYTHON_VERSION="3.12"
 ARG NPROC
 
 # Component versions
-ARG NIXL_VERSION="0.7.1"
-ARG UCX_VERSION="v1.20.x"
-ARG RUST_VERSION="1.86.0"
-ARG EFA_INSTALLER_VERSION="1.43.1"
-ARG GDRCOPY_VERSION="2.5.1"
-ARG NCCL_VERSION="2.28.9-1"
+ARG NIXL_VERSION="v1.5.2"
+ARG UCX_VERSION="v1.22.0"
+ARG RUST_VERSION="1.96.1"
+ARG EFA_INSTALLER_VERSION="1.51.0"
+ARG GDRCOPY_VERSION="2.5.2"
+ARG NCCL_VERSION="2.32.7-1"
 # FIX: AWS OFI NCCL uses v1.17.2 not v1.17.2-aws
-ARG AWS_OFI_NCCL_VERSION="v1.17.2"
-ARG NATS_VERSION="2.10.28"
-ARG ETCD_VERSION="v3.5.21"
+ARG AWS_OFI_NCCL_VERSION="v1.23.0"
+ARG NATS_VERSION="2.14.9"
+ARG ETCD_VERSION="v3.5.35"
 ARG GUSLI_VERSION="main"
 
 # Installation paths
@@ -373,7 +373,7 @@ RUN if [ "${INSTALL_NCCL}" = "1" ]; then \
 
 # NCCL tests
 RUN if [ "${INSTALL_NCCL}" = "1" ]; then \
-        git clone --depth 1 https://github.com/NVIDIA/nccl-tests.git && \
+        git clone --depth 1 --branch v2.22.0 https://github.com/NVIDIA/nccl-tests.git && \
         cd nccl-tests && \
         make MPI=1 MPI_HOME=${MPI_HOME} CUDA_HOME=${CUDA_HOME} NCCL_HOME=/usr/local -j && \
         mkdir -p /opt/nccl-tests && cp build/*_perf /opt/nccl-tests/ && \
