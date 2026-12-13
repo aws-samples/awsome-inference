@@ -28,7 +28,7 @@ print_usage() {
     echo "Options:"
     echo "  -r, --registry REGISTRY   Container registry (e.g., public.ecr.aws/xxxxx)"
     echo "  -t, --tag TAG             Image tag (default: latest)"
-    echo "  -b, --build TARGET        Build target: efa, trtllm, vllm, all (default: all)"
+    echo "  -b, --build TARGET        Build target: efa, trtllm, vllm, nemo-rl-nvrx, all (default: all)"
     echo "  -a, --arch ARCH           CUDA architecture: 80 (A100), 86 (A10), 90 (H100) (optional)"
     echo "  -p, --push                Push images to registry after build"
     echo "  -n, --no-cache            Build without Docker cache"
@@ -104,6 +104,7 @@ fi
 EFA_IMAGE="aws-efa-dynamo"
 TRTLLM_IMAGE="dynamo-trtllm-efa"
 VLLM_IMAGE="dynamo-vllm-efa"
+NEMO_RL_IMAGE="nemo-rl-nvrx"
 
 # Set GPU suffix based on architecture
 GPU_SUFFIX=""
@@ -166,7 +167,7 @@ build_trtllm() {
 
     docker build ${CACHE_OPT} ${ARCH_ARG} \
         -f Dockerfile.dynamo-trtllm-efa \
-        --build-arg BASE_IMAGE=${BASE_IMAGE}:${TAG} \
+        --build-arg DYNAMO_BASE_IMAGE=${BASE_IMAGE}:${TAG} \
         -t ${IMAGE_NAME}:${TAG} \
         .
 
@@ -196,10 +197,24 @@ build_vllm() {
 
     docker build ${CACHE_OPT} ${ARCH_ARG} \
         -f Dockerfile.dynamo-vllm-efa \
-        --build-arg BASE_IMAGE=${BASE_IMAGE}:${TAG} \
+        --build-arg DYNAMO_BASE_IMAGE=${BASE_IMAGE}:${TAG} \
         -t ${IMAGE_NAME}:${TAG} \
         .
 
+    if [ -n "$REGISTRY" ]; then
+        docker tag ${IMAGE_NAME}:${TAG} ${REGISTRY}/${IMAGE_NAME}:${TAG}
+        log_info "Tagged: ${REGISTRY}/${IMAGE_NAME}:${TAG}"
+    fi
+}
+
+build_nemo_rl() {
+    # NeMo RL release image + NVRx; independent of the EFA base image and of CUDA_ARCH
+    local IMAGE_NAME="${NEMO_RL_IMAGE}"
+    log_info "Building NeMo RL NVRx image: ${IMAGE_NAME}:${TAG}"
+    docker build ${CACHE_OPT} \
+        -f Dockerfile.nemo-rl-nvrx \
+        -t ${IMAGE_NAME}:${TAG} \
+        .
     if [ -n "$REGISTRY" ]; then
         docker tag ${IMAGE_NAME}:${TAG} ${REGISTRY}/${IMAGE_NAME}:${TAG}
         log_info "Tagged: ${REGISTRY}/${IMAGE_NAME}:${TAG}"
@@ -284,10 +299,14 @@ push_images() {
         vllm)
             create_ecr_repo ${VLLM_IMAGE}${GPU_SUFFIX}
             ;;
+        nemo-rl-nvrx)
+            create_ecr_repo ${NEMO_RL_IMAGE}
+            ;;
         all)
             create_ecr_repo ${EFA_IMAGE}${GPU_SUFFIX}
             create_ecr_repo ${TRTLLM_IMAGE}${GPU_SUFFIX}
             create_ecr_repo ${VLLM_IMAGE}${GPU_SUFFIX}
+            create_ecr_repo ${NEMO_RL_IMAGE}
             ;;
     esac
 
@@ -306,6 +325,10 @@ push_images() {
             docker push ${REGISTRY}/${VLLM_IMAGE}${GPU_SUFFIX}:${TAG} || log_error "Failed to push ${VLLM_IMAGE}${GPU_SUFFIX}"
             log_info "✅ Pushed: ${REGISTRY}/${VLLM_IMAGE}${GPU_SUFFIX}:${TAG}"
             ;;
+        nemo-rl-nvrx)
+            docker push ${REGISTRY}/${NEMO_RL_IMAGE}:${TAG} || log_error "Failed to push ${NEMO_RL_IMAGE}"
+            log_info "✅ Pushed: ${REGISTRY}/${NEMO_RL_IMAGE}:${TAG}"
+            ;;
         all)
             docker push ${REGISTRY}/${EFA_IMAGE}${GPU_SUFFIX}:${TAG} || log_error "Failed to push ${EFA_IMAGE}${GPU_SUFFIX}"
             log_info "✅ Pushed: ${REGISTRY}/${EFA_IMAGE}${GPU_SUFFIX}:${TAG}"
@@ -313,6 +336,8 @@ push_images() {
             log_info "✅ Pushed: ${REGISTRY}/${TRTLLM_IMAGE}${GPU_SUFFIX}:${TAG}"
             docker push ${REGISTRY}/${VLLM_IMAGE}${GPU_SUFFIX}:${TAG} || log_error "Failed to push ${VLLM_IMAGE}${GPU_SUFFIX}"
             log_info "✅ Pushed: ${REGISTRY}/${VLLM_IMAGE}${GPU_SUFFIX}:${TAG}"
+            docker push ${REGISTRY}/${NEMO_RL_IMAGE}:${TAG} || log_error "Failed to push ${NEMO_RL_IMAGE}"
+            log_info "✅ Pushed: ${REGISTRY}/${NEMO_RL_IMAGE}:${TAG}"
             ;;
     esac
 
@@ -362,10 +387,14 @@ case $BUILD_TARGET in
     vllm)
         build_vllm
         ;;
+    nemo-rl-nvrx)
+        build_nemo_rl
+        ;;
     all)
         build_efa
         build_trtllm
         build_vllm
+        build_nemo_rl
         ;;
     *)
         log_error "Invalid build target: ${BUILD_TARGET}"
@@ -381,4 +410,4 @@ fi
 log_info "Build completed successfully!"
 echo ""
 echo "Built images:"
-docker images | grep -E "(${EFA_IMAGE}|${TRTLLM_IMAGE}|${VLLM_IMAGE})" | head -10
+docker images | grep -E "(${EFA_IMAGE}|${TRTLLM_IMAGE}|${VLLM_IMAGE}|${NEMO_RL_IMAGE})" | head -10
