@@ -28,8 +28,9 @@ ARG ARCH_ALT=x86_64
 ENV DEBIAN_FRONTEND=noninteractive
 
 # EFA user-space stack and rdma-core EFA provider from the base image.
-# /opt/amazon/openmpi stays off PATH and LD_LIBRARY_PATH, so the runtime image keeps its own MPI.
-COPY --from=dynamo_base /opt/amazon /opt/amazon
+# The EFA installer's Open MPI 4 (/opt/amazon/openmpi) is not copied, so the runtime image keeps its own MPI.
+COPY --from=dynamo_base /opt/amazon/efa /opt/amazon/efa
+COPY --from=dynamo_base /opt/amazon/ofi-nccl /opt/amazon/ofi-nccl
 COPY --from=dynamo_base /usr/lib/${ARCH_ALT}-linux-gnu/libibverbs* /usr/lib/${ARCH_ALT}-linux-gnu/
 COPY --from=dynamo_base /usr/lib/${ARCH_ALT}-linux-gnu/libefa* /usr/lib/${ARCH_ALT}-linux-gnu/
 COPY --from=dynamo_base /usr/lib/${ARCH_ALT}-linux-gnu/libibverbs/ /usr/lib/${ARCH_ALT}-linux-gnu/libibverbs/
