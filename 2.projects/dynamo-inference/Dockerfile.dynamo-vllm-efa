@@ -27,7 +27,8 @@ ARG DYNAMO_VERSION="1.7.1"
 ARG ARCH_ALT=x86_64
 ENV DEBIAN_FRONTEND=noninteractive
 
-# EFA user-space stack and rdma-core EFA provider from the base image
+# EFA user-space stack and rdma-core EFA provider from the base image.
+# /opt/amazon/openmpi stays off PATH and LD_LIBRARY_PATH, so the runtime image keeps its own MPI.
 COPY --from=dynamo_base /opt/amazon /opt/amazon
 COPY --from=dynamo_base /usr/lib/${ARCH_ALT}-linux-gnu/libibverbs* /usr/lib/${ARCH_ALT}-linux-gnu/
 COPY --from=dynamo_base /usr/lib/${ARCH_ALT}-linux-gnu/libefa* /usr/lib/${ARCH_ALT}-linux-gnu/
@@ -43,8 +44,8 @@ COPY --from=dynamo_base /opt/dynamo/wheelhouse/nixl /opt/dynamo/wheelhouse/nixl
 ENV NIXL_PREFIX=/opt/nvidia/nvda_nixl \
     NIXL_PLUGIN_DIR=/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu/plugins \
     UCX_HOME=/usr/local/ucx \
-    PATH="/usr/local/ucx/bin:/opt/amazon/openmpi/bin:/opt/amazon/efa/bin:${PATH}" \
-    LD_LIBRARY_PATH="/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu:/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu/plugins:/usr/local/ucx/lib:/usr/local/ucx/lib/ucx:/opt/amazon/ofi-nccl/lib:/opt/amazon/efa/lib:/opt/amazon/efa/lib64:/opt/amazon/openmpi/lib:${LD_LIBRARY_PATH}" \
+    PATH="/usr/local/ucx/bin:/opt/amazon/efa/bin:${PATH}" \
+    LD_LIBRARY_PATH="/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu:/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu/plugins:/usr/local/ucx/lib:/usr/local/ucx/lib/ucx:/opt/amazon/ofi-nccl/lib:/opt/amazon/efa/lib:/opt/amazon/efa/lib64:${LD_LIBRARY_PATH}" \
     FI_PROVIDER=efa \
     FI_EFA_FORK_SAFE=1
 
