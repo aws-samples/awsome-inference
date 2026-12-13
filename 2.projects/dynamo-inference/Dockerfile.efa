@@ -47,6 +47,10 @@ ARG AWS_OFI_NCCL_VERSION="v1.23.0"
 ARG NATS_VERSION="2.14.9"
 ARG ETCD_VERSION="v3.5.35"
 ARG GUSLI_VERSION="main"
+# NIXL 1.5 needs Abseil with absl_log; Ubuntu 24.04 ships an older Abseil (pulled in by libgrpc-dev),
+# so Abseil and gRPC are built from source, as in NIXL contrib/Dockerfile.
+ARG ABSL_TAG="lts_2025_08_14"
+ARG GRPC_TAG="v1.73.0"
 
 # Installation paths
 ARG CUDA_HOME="/usr/local/cuda"
@@ -82,8 +86,7 @@ RUN apt-get update && \
     ninja-build cmake autotools-dev automake libtool build-essential \
     clang libclang-dev flex pkg-config meson \
     # Libraries
-    libgflags-dev libgrpc-dev libgrpc++-dev libprotobuf-dev \
-    protobuf-compiler-grpc libcpprest-dev libaio-dev liburing-dev \
+    libgflags-dev libcpprest-dev libaio-dev liburing-dev \
     libz-dev libhwloc-dev libnuma-dev libgtest-dev \
     # Python
     python${DEFAULT_PYTHON_VERSION}-dev python3-pip pybind11-dev \
@@ -131,20 +134,38 @@ WORKDIR /opt/build
 #
 # ==============================================================================
 
+ENV CMAKE_INSTALL_ALWAYS=1
+RUN git clone https://github.com/abseil/abseil-cpp.git && \
+    cd abseil-cpp && git fetch --depth 1 origin ${ABSL_TAG} && git checkout ${ABSL_TAG} && \
+    mkdir -p build && cd build && \
+    cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 \
+        -DBUILD_SHARED_LIBS=ON -DABSL_PROPAGATE_CXX_STD=ON -DABSL_ENABLE_INSTALL=ON && \
+    make -j${NPROC:-$(nproc)} && make install && ldconfig && \
+    cd ../.. && rm -rf abseil-cpp
+
+RUN git clone --recurse-submodules -b ${GRPC_TAG} --depth 1 --shallow-submodules https://github.com/grpc/grpc && \
+    cd grpc && mkdir -p cmake/build && cd cmake/build && \
+    cmake ../.. -DgRPC_INSTALL=ON -DgRPC_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_CXX_STANDARD=20 \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_PREFIX_PATH=/usr/local \
+        -Dabsl_DIR=/usr/local/lib/cmake/absl -DgRPC_SSL_PROVIDER=package -DgRPC_ABSL_PROVIDER=package \
+        -DgRPC_PROTOBUF_PROVIDER=module -DgRPC_ZLIB_PROVIDER=package && \
+    make -j${NPROC:-$(nproc)} && make install && ldconfig && \
+    cd ../../.. && rm -rf grpc
+
 RUN git clone --depth 1 https://github.com/etcd-cpp-apiv3/etcd-cpp-apiv3.git && \
     cd etcd-cpp-apiv3 && \
     sed -i '/^find_dependency(cpprestsdk)$/d' etcd-cpp-api-config.in.cmake && \
     mkdir build && cd build && \
-    cmake .. -DBUILD_ETCD_CORE_ONLY=ON -DCMAKE_BUILD_TYPE=Release && \
+    cmake .. -DBUILD_ETCD_CORE_ONLY=ON -DCMAKE_BUILD_TYPE=Release -DETCD_CMAKE_CXX_STANDARD=20 -DCMAKE_CXX_STANDARD=20 -DCMAKE_PREFIX_PATH=/usr/local && \
     make -j${NPROC:-$(nproc)} && make install && \
     ldconfig && cd ../.. && rm -rf etcd-cpp-apiv3
 
 # AWS SDK for S3
 RUN git clone --recurse-submodules --depth 1 --shallow-submodules \
-        https://github.com/aws/aws-sdk-cpp.git --branch 1.11.581 && \
+        https://github.com/aws/aws-sdk-cpp.git --branch 1.11.760 && \
     mkdir aws_sdk_build && cd aws_sdk_build && \
     cmake ../aws-sdk-cpp/ -DCMAKE_BUILD_TYPE=Release \
-        -DBUILD_ONLY="s3" -DENABLE_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/usr/local && \
+        -DBUILD_ONLY="s3;s3-crt" -DENABLE_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_CXX_STANDARD=20 && \
     make -j${NPROC:-$(nproc)} && make install && \
     ldconfig && cd .. && rm -rf aws-sdk-cpp aws_sdk_build
 
