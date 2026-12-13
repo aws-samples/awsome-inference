@@ -60,10 +60,27 @@ ENV NIXL_PREFIX=/opt/nvidia/nvda_nixl \
     FI_EFA_FORK_SAFE=1 \
     TRTLLM_ENABLE_PDL=1
 
+# MPI for TensorRT-LLM worker spawning, as in NVIDIA Dynamo 1.7.1
+# (container/templates/trtllm_runtime.Dockerfile): Open MPI 5 cannot MPI_Comm_spawn from a
+# singleton when the hostname is long (Kubernetes pod names are), so amd64 uses the HPC-X
+# Open MPI 4 of the base image. hwloc_base_binding_policy=core would pin the worker to CPUs 0-1,
+# and btl=self leaves no transport between ranks, so both lines are changed.
+ARG TARGETARCH=amd64
+RUN if [ "${TARGETARCH}" = "amd64" ]; then t=/opt/hpcx/ompi4; else t=/opt/hpcx/ompi5; fi && \
+    test -d "$t" && conf="$t/etc/openmpi-mca-params.conf" && test -f "$conf" && \
+    sed -i -e 's/^\(hwloc_base_binding_policy\) = core$/\1 = none/' -e 's/^\(btl = self\)$/#\1/' "$conf" && \
+    ! grep -qE '^[[:space:]]*hwloc_base_binding_policy[[:space:]]*=[[:space:]]*core' "$conf" && \
+    ! grep -qE '^[[:space:]]*btl[[:space:]]*=[[:space:]]*self[[:space:]]*$' "$conf" && \
+    mkdir -p /opt/dynamo && ln -sfn "$t" /opt/dynamo/mpi
+ENV PATH="/opt/dynamo/mpi/bin:${PATH}" \
+    LD_LIBRARY_PATH="/opt/dynamo/mpi/lib:${LD_LIBRARY_PATH}" \
+    OPAL_PREFIX=/opt/dynamo/mpi
+
 RUN ldconfig && \
     pip install --no-cache-dir --force-reinstall --no-deps /opt/dynamo/wheelhouse/nixl/*cp312*.whl /opt/dynamo/wheelhouse/nixl/nixl-*-none-any.whl && \
     pip install --no-cache-dir "ai-dynamo==${DYNAMO_VERSION}" && \
     python3 -c "import importlib.metadata as m; print('ai-dynamo', m.version('ai-dynamo'), 'nixl', m.version('nixl'), 'tensorrt_llm', m.version('tensorrt_llm'))" && \
+    python3 -c "from mpi4py import MPI; import sys; c = MPI.COMM_SELF.Spawn(sys.executable, ['-c', 'from mpi4py import MPI; MPI.Comm.Get_parent().Disconnect()'], 1); c.Disconnect(); print('MPI spawn OK:', MPI.Get_library_version()[:20])" && \
     fi_info --version && ucx_info -v | head -2
 
 WORKDIR /workspace
