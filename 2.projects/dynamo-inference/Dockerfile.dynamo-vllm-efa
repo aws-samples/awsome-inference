@@ -42,12 +42,19 @@ COPY --from=dynamo_base /usr/local/lib/libgdrapi* /usr/local/lib/
 COPY --from=dynamo_base /usr/local/ucx /usr/local/ucx
 COPY --from=dynamo_base /opt/nvidia/nvda_nixl /opt/nvidia/nvda_nixl
 COPY --from=dynamo_base /opt/dynamo/wheelhouse/nixl /opt/dynamo/wheelhouse/nixl
+# Shared libraries NIXL 1.5 and its plugins link against, built from source in the base image
+# (Abseil, gRPC, protobuf, etcd-cpp-api, AWS SDK for the OBJ plugin). They go in a separate
+# directory at the end of LD_LIBRARY_PATH so they do not shadow the runtime image's libraries.
+RUN --mount=type=bind,from=dynamo_base,source=/usr/local/lib,target=/tmp/base-lib \
+    mkdir -p /opt/nvidia/nvda_nixl/deps && cd /tmp/base-lib && \
+    cp -a libabsl_*.so* libupb*.so* libutf8_*.so* libre2*.so* libprotobuf*.so* libgrpc*.so* libgpr*.so* \
+          libaddress_sorting*.so* libetcd-cpp-api*.so* libs2n*.so* libaws-*.so* /opt/nvidia/nvda_nixl/deps/
 
 ENV NIXL_PREFIX=/opt/nvidia/nvda_nixl \
     NIXL_PLUGIN_DIR=/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu/plugins \
     UCX_HOME=/usr/local/ucx \
     PATH="/usr/local/ucx/bin:/opt/amazon/efa/bin:${PATH}" \
-    LD_LIBRARY_PATH="/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu:/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu/plugins:/usr/local/ucx/lib:/usr/local/ucx/lib/ucx:/opt/amazon/ofi-nccl/lib:/opt/amazon/efa/lib:/opt/amazon/efa/lib64:${LD_LIBRARY_PATH}" \
+    LD_LIBRARY_PATH="/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu:/opt/nvidia/nvda_nixl/lib/${ARCH_ALT}-linux-gnu/plugins:/usr/local/ucx/lib:/usr/local/ucx/lib/ucx:/opt/amazon/ofi-nccl/lib:/opt/amazon/efa/lib:/opt/amazon/efa/lib64:${LD_LIBRARY_PATH}:/opt/nvidia/nvda_nixl/deps" \
     FI_PROVIDER=efa \
     FI_EFA_FORK_SAFE=1
 
@@ -55,6 +62,7 @@ RUN ldconfig && \
     uv pip install --system --no-cache --reinstall --no-deps /opt/dynamo/wheelhouse/nixl/*cp312*.whl /opt/dynamo/wheelhouse/nixl/nixl-*-none-any.whl && \
     uv pip install --system --no-cache "ai-dynamo==${DYNAMO_VERSION}" && \
     python3 -c "import importlib.metadata as m; print('ai-dynamo', m.version('ai-dynamo'), 'nixl', m.version('nixl'), 'vllm', m.version('vllm'))" && \
+    python3 -c "import nixl._api as n; a = n.nixl_agent('check', n.nixl_agent_config(backends=['UCX'])); print('NIXL UCX backend OK')" && \
     fi_info --version && ucx_info -v | head -2
 
 WORKDIR /workspace
