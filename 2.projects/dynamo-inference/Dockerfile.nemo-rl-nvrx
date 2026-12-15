@@ -1,0 +1,37 @@
+# NeMo RL with the NVIDIA Resiliency Extension (NVRx)
+#
+# The NVIDIA NeMo RL release image already includes the AWS EFA software stack
+# (libfabric, aws-ofi-nccl), but not the optional `nvrx` extra. This image adds
+# nvidia-resiliency-ext at the version NeMo RL pins in pyproject.toml, which
+# provides `ft_launcher` for in-job restarts with heartbeat monitoring, and
+# the PEFT library for LoRA evaluation.
+#
+# Build:
+#   docker build -f Dockerfile.nemo-rl-nvrx -t nemo-rl:v0.8.0-nvrx .
+#
+# Run training under ft_launcher (see docs/guides/ft-launcher-guide.md in NeMo RL):
+#   ft_launcher --ft-cfg-path examples/ft_launcher/ft_config.yaml \
+#     --ft-rank-heartbeat-timeout 450 --ft-initial-rank-heartbeat-timeout 1200 \
+#     --max-restarts 3 examples/run_grpo.py --config <config.yaml>
+
+ARG BASE_IMAGE="nvcr.io/nvidia/nemo-rl"
+ARG BASE_IMAGE_TAG="v0.8.0"
+FROM ${BASE_IMAGE}:${BASE_IMAGE_TAG}
+
+# NeMo RL 0.8.0 pyproject.toml: nvrx = ["nvidia-resiliency-ext==0.6.0"], sourced from git tag v0.6.0.
+# No CPython 3.13 wheel is published, so build it against the image's PyTorch.
+ARG NVRX_VERSION="v0.6.0"
+ARG PEFT_VERSION="0.22.0"
+
+# --no-deps keeps pip from replacing the NCCL, NVSHMEM and cuBLAS builds that ship with the
+# image's PyTorch; the remaining nvidia-resiliency-ext dependencies are installed explicitly.
+RUN pip install --no-cache-dir "poetry-core>=1.0.0" "poetry-dynamic-versioning[backend]>=1.0.0" pybind11 \
+        "grpcio>=1.76.0,<1.77.0" "grpcio-tools>=1.76.0,<1.77.0" "protobuf>=4.22.0" \
+        "psutil>=6.0.0" pyyaml "nvidia-ml-py>=12.570.86" defusedxml "httpx>=0.24.0" packaging && \
+    pip install --no-cache-dir --no-build-isolation --no-deps \
+        "nvidia-resiliency-ext @ git+https://github.com/NVIDIA/nvidia-resiliency-ext.git@${NVRX_VERSION}" && \
+    pip install --no-cache-dir --no-deps "peft==${PEFT_VERSION}" && \
+    python -c "import nvidia_resiliency_ext, peft, importlib.metadata as m; print('nvidia-resiliency-ext', m.version('nvidia-resiliency-ext'), 'peft', peft.__version__)" && \
+    command -v ft_launcher
+
+LABEL org.opencontainers.image.description="NVIDIA NeMo RL ${BASE_IMAGE_TAG} with nvidia-resiliency-ext ${NVRX_VERSION}"

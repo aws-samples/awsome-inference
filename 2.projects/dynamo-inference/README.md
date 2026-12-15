@@ -149,66 +149,65 @@ This solution leverages the following AWS services:
 | x86_64 (amd64) | ✅ Fully Supported |
 | ARM64 (Graviton) | 🚧 Not tested |
 
-### Base Image (EFA-enabled)
+### Versions
 
-The base image includes EFA drivers, libfabric, UCX, NCCL, and AWS OFI NCCL plugin:
+The images follow the versions that NVIDIA Dynamo 1.7.1 pins in `container/context.yaml`.
+
+| Component | Version |
+| --- | --- |
+| NVIDIA Dynamo (`ai-dynamo`) | 1.7.1 |
+| TensorRT-LLM (runtime base `nvcr.io/nvidia/tensorrt-llm/release`) | 1.4.0rc2 |
+| vLLM (runtime base `vllm/vllm-openai`) | 0.33.0 |
+| NIXL | 1.5.2 |
+| UCX | 1.22.0 |
+| EFA installer (libfabric 2.7.0) | 1.51.0 |
+| NCCL / aws-ofi-nccl | 2.32.7 / 1.23.0 |
+| GDRCopy | 2.5.2 |
+| CUDA base (`nvcr.io/nvidia/cuda-dl-base`) | 26.02-cuda13.1 |
+| NeMo RL (`nvcr.io/nvidia/nemo-rl`) / nvidia-resiliency-ext | 0.8.0 / 0.6.0 |
+
+NVIDIA also publishes EFA-enabled Dynamo runtime images on NGC, for example
+`nvcr.io/nvidia/ai-dynamo/tensorrtllm-runtime:1.7.1-efa`. Use them when you do not need to change
+the networking stack. The images in this project add `nixlbench`, the NCCL tests and a source
+build of NIXL and UCX against EFA.
+
+### Images
+
+| Dockerfile | Image | Contents |
+| --- | --- | --- |
+| `Dockerfile.efa` | `aws-efa-dynamo` | EFA, libfabric, UCX, NIXL with UCX and libfabric plugins, `nixlbench`, NCCL, aws-ofi-nccl, NCCL tests, GDRCopy, Abseil and gRPC built from source |
+| `Dockerfile.dynamo-trtllm-efa` | `dynamo-trtllm-efa` | TensorRT-LLM release image with the EFA stack, UCX and NIXL from `Dockerfile.efa`, and Dynamo |
+| `Dockerfile.dynamo-vllm-efa` | `dynamo-vllm-efa` | vLLM image with the EFA stack, UCX and NIXL from `Dockerfile.efa`, and Dynamo |
+| `Dockerfile.nemo-rl-nvrx` | `nemo-rl-nvrx` | NeMo RL release image (already EFA-enabled) with nvidia-resiliency-ext (`ft_launcher`) and PEFT |
+
+### Build
+
+`build.sh` builds the base image first and passes it to the runtime images. Set the CUDA
+architecture of the base image for your GPUs, for example `86` for A10G (g5) or `90` for H100 (p5):
 
 ```bash
-docker build -f Dockerfile.base -t aws-efa-base:latest .
+./build.sh -b efa -a 86            # base image only
+./build.sh -b trtllm -a 86         # base image (if missing) and TensorRT-LLM runtime
+./build.sh -b vllm -a 86           # base image (if missing) and vLLM runtime
+./build.sh -b nemo-rl-nvrx         # NeMo RL with NVRx (no base image needed)
+./build.sh -a 86 -r public.ecr.aws/<alias> -t 1.7.1 -p   # build everything and push
 ```
 
-**Key components:**
-- CUDA 12.8.1 runtime and development libraries
-- EFA installer with OpenMPI support
-- Libfabric 2.3.0 with EFA provider
-- UCX 1.19.0 with EFA and GDRCopy support
-- NCCL 2.25+ with AWS OFI NCCL plugin
-- NIXL 0.7.1 for GPU-direct transfers (C++ and Python)
-- GDRCopy 2.4.1
+Building the base image takes about 40 minutes on a 64-vCPU instance. The TensorRT-LLM, vLLM and
+NeMo RL images reuse NVIDIA release images and take minutes, plus the time to pull those images
+(19 GB, 11 GB and 45 GB compressed).
 
-**Expected image size:** ~8-9 GB
+### Instances without GPUDirect RDMA over EFA
 
-### Dynamo Image with TensorRT-LLM
+g5, g6 and g6e instances support EFA, but not GPUDirect RDMA. Set these variables in the pod spec so
+UCX copies GPU buffers through host memory and still sends them over EFA (SRD):
 
-Extended image with Dynamo runtime and TensorRT-LLM backend:
-
-```bash
-docker build -f Dockerfile.python-base -t dynamo-trtllm:latest .
-```
-
-**Additional components:**
-- Python 3.12 with TensorRT-LLM dependencies
-- SSH server for distributed operations
-- Torch 2.x with CUDA support
-- TensorRT-LLM runtime libraries
-
-**Expected image size:** ~34 GB
-
-### Build Options
-
-```bash
-# Build with specific CUDA architecture
-docker build --build-arg CUDA_ARCH=86 -f Dockerfile.base -t aws-efa-base:sm86 .
-
-# Build without cache
-docker build --no-cache -f Dockerfile.base -t aws-efa-base:latest .
-
-# Build and push to ECR
-./build-dynamo.sh --push
-```
-
----
-
-## Prebuilt Images
-
-Pre-built container images optimized for supported GPU instances are available:
-
-```bash
-# Pull base EFA image
-docker pull public.ecr.aws/[your-registry]/aws-efa-base:latest
-
-# Pull Dynamo with TensorRT-LLM
-docker pull public.ecr.aws/[your-registry]/dynamo-trtllm:latest
+```yaml
+env:
+- name: UCX_IB_GPU_DIRECT_RDMA
+  value: "no"
+- name: FI_EFA_USE_DEVICE_RDMA
+  value: "0"
 ```
 
 ---
@@ -220,31 +219,20 @@ docker pull public.ecr.aws/[your-registry]/dynamo-trtllm:latest
 #### 1. Prepare Environment
 
 ```bash
-# Set namespace and version
 export NAMESPACE=default
-export RELEASE_VERSION=0.6.1
-
-# Label GPU nodes for CUDA 12.x
-kubectl get nodes -l node.kubernetes.io/instance-type -o name | \
-  xargs -I {} kubectl label {} cuda-driver=cuda12 --overwrite
+export RELEASE_VERSION=1.7.1
 ```
 
 #### 2. Install Dynamo Platform
 
+Starting with Dynamo 1.x, one Helm chart installs the operator, and the operator manages the
+Dynamo CRDs. Dynamo components discover each other through the Kubernetes API, so etcd and NATS
+are not required.
+
 ```bash
-# Install CRDs and platform
-helm fetch https://helm.ngc.nvidia.com/nvidia/ai-dynamo/charts/dynamo-crds-${RELEASE_VERSION}.tgz
 helm fetch https://helm.ngc.nvidia.com/nvidia/ai-dynamo/charts/dynamo-platform-${RELEASE_VERSION}.tgz
-
-helm install dynamo-crds dynamo-crds-${RELEASE_VERSION}.tgz --namespace ${NAMESPACE}
 helm install dynamo-platform dynamo-platform-${RELEASE_VERSION}.tgz --namespace ${NAMESPACE}
-
-# Patch etcd for compatibility
-kubectl patch statefulset dynamo-platform-etcd -n ${NAMESPACE} -p \
-  '{"spec":{"template":{"spec":{"containers":[{"name":"etcd","image":"docker.io/bitnamilegacy/etcd:3.5.18-debian-12-r5"}]}}}}'
-
-# Wait for readiness
-kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=dynamo-platform -n ${NAMESPACE} --timeout=300s
+kubectl get crd | grep nvidia.com
 ```
 
 #### 3. Configure Storage
@@ -333,25 +321,33 @@ kubectl rollout restart deployment/dynamo-disaggregated-backend-decode
 
 ### Common Issues
 
-#### SSH Daemon Missing
-```
-Error: exec: "/usr/sbin/sshd": no such file or directory
-```
-**Solution:** Use the SSH-enabled Docker image from Dockerfile.python-base
+#### `ibv_reg_mr ... failed: Invalid argument` on g5, g6 or g6e
 
-#### CUDA Symbol Errors
 ```
-ImportError: undefined symbol: cudaLibraryGetKernel, version libcudart.so.12
+UCX  ERROR ibv_reg_mr(address=..., length=..., access=0x1) failed: Invalid argument
+UCX  ERROR failed to register address ... (cuda) ... on md[5]=rdmap0s29: Input/output error
 ```
-**Solution:** Ensure nodes are labeled with `cuda-driver=cuda12`
 
-#### MPI Header Missing During Build
-```
-fatal error: mpi.h: No such file or directory
-```
-**Solution:** Install EFA dependencies before EFA installer (see Dockerfile.base lines 157-165)
+**Cause:** the instance type has no GPUDirect RDMA over EFA, and UCX tries to register GPU memory
+with the EFA device. KV-cache transfers between prefill and decode workers hang.
 
-For detailed troubleshooting, see **QUICK_FIX.md** and **SSH_FIX_GUIDE.md**.
+**Solution:** set `UCX_IB_GPU_DIRECT_RDMA=no` (see above).
+
+#### `MPI_Init` fails with `opal_shmem_base_select failed`
+
+**Cause:** an Open MPI 4 from the EFA installer is on the library path of an image whose `mpi4py`
+is built against Open MPI 5. The TensorRT-LLM and vLLM Dockerfiles copy only `/opt/amazon/efa`
+and `/opt/amazon/ofi-nccl` for this reason.
+
+#### NIXL build: `Your Abseil version is too old`
+
+**Cause:** Ubuntu 24.04 `libgrpc-dev` installs an Abseil without `absl_log`. `Dockerfile.efa`
+builds Abseil and gRPC from source, as NIXL `contrib/Dockerfile` does.
+
+#### Pod fails on a CPU node with `failed to initialize NVML: Driver Not Loaded`
+
+**Cause:** the CUDA images set `NVIDIA_VISIBLE_DEVICES=all`, so the NVIDIA container runtime
+needs a GPU node. Pin the pod, including the Dynamo frontend, to GPU instance types.
 
 ---
 
